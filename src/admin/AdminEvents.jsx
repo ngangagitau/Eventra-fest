@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Pencil, Trash2, X, Search, Calendar, MapPin } from 'lucide-react';
+import { Plus, Pencil, Trash2, X, Search, Calendar, MapPin, Upload } from 'lucide-react';
 import { useAdmin } from '../context/AdminContext';
 
 const emptyForm = {
@@ -17,27 +17,46 @@ const emptyForm = {
 };
 
 export default function AdminEvents() {
-  const { events, addEvent, updateEvent, deleteEvent } = useAdmin();
+  const { events, addEvent, updateEvent, deleteEvent, uploadGalleryFile } = useAdmin();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   const openAdd = () => {
     setEditingId(null);
+    setUploadError('');
     setForm(emptyForm);
     setModalOpen(true);
   };
 
   const openEdit = (ev) => {
     setEditingId(ev.id);
+    setUploadError('');
     setForm({
       ...ev,
       tags: Array.isArray(ev.tags) ? ev.tags.join(', ') : '',
       category: Array.isArray(ev.category) ? ev.category.join(', ') : '',
     });
     setModalOpen(true);
+  };
+
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      const publicUrl = await uploadGalleryFile(file);
+      setForm((prev) => ({ ...prev, image: publicUrl }));
+    } catch (err) {
+      setUploadError(err?.message || 'Photo upload failed. Make sure the gallery storage bucket exists, or paste an Image URL.');
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleChange = (e) => {
@@ -232,8 +251,14 @@ export default function AdminEvents() {
                 <input name="tags" value={form.tags} onChange={handleChange} placeholder="Mega Event, Music & Culture" />
               </div>
               <div>
-                <label>Image URL</label>
-                <input name="image" value={form.image} onChange={handleChange} placeholder="https://..." required />
+                <label>Event Cover Photo (Upload or URL)</label>
+                <label className="admin-upload-box" style={{ marginBottom: 10 }}>
+                  <Upload size={16} />
+                  <span>{uploading ? 'Uploading photo...' : 'Upload photo from device'}</span>
+                  <input type="file" accept="image/*" onChange={handleImageUpload} hidden disabled={uploading} />
+                </label>
+                {uploadError && <p style={{ color: '#ff6b6b', fontSize: 12, marginBottom: 8 }}>{uploadError}</p>}
+                <input name="image" value={form.image} onChange={handleChange} placeholder="Or paste Image URL: https://..." required />
                 {form.image && (
                   <div className="admin-image-preview">
                     <img src={form.image} alt="Event preview" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
@@ -247,7 +272,7 @@ export default function AdminEvents() {
 
               <div className="admin-modal-actions">
                 <button type="button" className="admin-btn" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn-gold admin-submit-btn" disabled={saving}>
+                <button type="submit" className="btn-gold admin-submit-btn" disabled={saving || uploading}>
                   {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Create Event'}
                 </button>
               </div>
