@@ -32,6 +32,7 @@ export default function AdminGallery() {
   const [form, setForm] = useState(emptyPhotoForm);
   const [batchForm, setBatchForm] = useState({ eventId: '', photographer: 'Eventra Media', urls: '' });
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
@@ -72,21 +73,47 @@ export default function AdminGallery() {
   };
 
   const handleFileChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     setUploading(true);
     setUploadError('');
+    setUploadProgress('');
     try {
-      const publicUrl = await uploadGalleryFile(file);
-      setForm((prev) => ({
-        ...prev,
-        imageUrl: publicUrl,
-        title: prev.title || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
-      }));
+      if (files.length === 1 || editingId) {
+        const file = files[0];
+        setUploadProgress(`Uploading ${file.name}...`);
+        const publicUrl = await uploadGalleryFile(file);
+        setForm((prev) => ({
+          ...prev,
+          imageUrl: publicUrl,
+          title: prev.title || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+        }));
+      } else {
+        const uploaded = [];
+        for (let i = 0; i < files.length; i += 1) {
+          const file = files[i];
+          setUploadProgress(`Uploading ${i + 1} of ${files.length}...`);
+          const publicUrl = await uploadGalleryFile(file);
+          uploaded.push({
+            eventId: form.eventId,
+            title: file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+            caption: form.caption || '',
+            imageUrl: publicUrl,
+            photographer: form.photographer || 'Eventra Media',
+            featured: Boolean(form.featured),
+            sortOrder: (Number(form.sortOrder) || 0) + i,
+          });
+        }
+        setUploadProgress(`Saving ${uploaded.length} photos...`);
+        const ok = await addGalleryPhotosBulk(uploaded);
+        if (ok) setModalOpen(false);
+      }
     } catch (err) {
       setUploadError(err?.message || 'File upload failed. Make sure the gallery storage migration is applied, or paste an image URL.');
     } finally {
       setUploading(false);
+      setUploadProgress('');
+      e.target.value = '';
     }
   };
 
@@ -284,12 +311,30 @@ export default function AdminGallery() {
               </div>
 
               <div>
-                <label>Upload Photo File (optional)</label>
+                <label>{editingId ? 'Replace Photo File (optional)' : 'Upload Photo(s) from Device (select 1 or many)'}</label>
                 <label className="admin-upload-box">
                   <Upload size={16} />
-                  <span>{uploading ? 'Uploading to Supabase...' : 'Choose image file from device'}</span>
-                  <input type="file" accept="image/*" onChange={handleFileChange} hidden disabled={uploading} />
+                  <span>
+                    {uploading
+                      ? (uploadProgress || 'Uploading to Supabase...')
+                      : editingId
+                        ? 'Choose image file from device'
+                        : 'Select one or multiple photos to upload'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple={!editingId}
+                    onChange={handleFileChange}
+                    hidden
+                    disabled={uploading}
+                  />
                 </label>
+                {!editingId && (
+                  <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 6 }}>
+                    Tip: Selecting multiple photos uploads and saves all of them under the selected Event automatically.
+                  </p>
+                )}
                 {uploadError && <p style={{ color: '#ff6b6b', fontSize: 12, marginTop: 6 }}>{uploadError}</p>}
               </div>
 
