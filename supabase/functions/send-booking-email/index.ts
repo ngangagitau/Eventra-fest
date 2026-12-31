@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import nodemailer from 'npm:nodemailer@6';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -7,6 +8,7 @@ const corsHeaders = {
 };
 
 const DEFAULT_ADMIN_EMAILS = ['seling.ent@gmail.com', 'melvinjerry10@gmail.com'];
+const DEFAULT_GMAIL_USER = 'shonnetworkingtechnologies@gmail.com';
 
 const jsonResponse = (body: object, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -22,7 +24,48 @@ const escapeHtml = (value: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-async function sendResendEmail({
+async function sendViaGmail({
+  gmailUser,
+  gmailAppPassword,
+  brandName,
+  to,
+  replyTo,
+  subject,
+  html,
+  text,
+}: {
+  gmailUser: string;
+  gmailAppPassword: string;
+  brandName: string;
+  to: string[];
+  replyTo?: string;
+  subject: string;
+  html: string;
+  text: string;
+}) {
+  const transporter = nodemailer.createTransport({
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
+    auth: {
+      user: gmailUser,
+      pass: gmailAppPassword,
+    },
+  });
+
+  const info = await transporter.sendMail({
+    from: `${brandName} <${gmailUser}>`,
+    to: to.join(', '),
+    replyTo,
+    subject,
+    html,
+    text,
+  });
+
+  return { id: info.messageId || null };
+}
+
+async function sendViaResend({
   apiKey,
   from,
   to,
@@ -72,6 +115,8 @@ Deno.serve(async (request) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const gmailUser = Deno.env.get('GMAIL_USER') || DEFAULT_GMAIL_USER;
+  const gmailAppPassword = Deno.env.get('GMAIL_APP_PASSWORD');
   const resendApiKey = Deno.env.get('RESEND_API_KEY');
   const fromEmail = Deno.env.get('RESEND_FROM_EMAIL') || 'Eventra Fest <onboarding@resend.dev>';
   const configuredAdmins = Deno.env.get('ADMIN_NOTIFICATION_EMAILS');
@@ -131,9 +176,12 @@ Deno.serve(async (request) => {
     }
   }
 
-  if (!resendApiKey) {
-    console.warn('RESEND_API_KEY is not configured; skipping email delivery.');
-    return jsonResponse({ skipped: true, reason: 'RESEND_API_KEY not configured.' }, 200);
+  if (!gmailAppPassword && !resendApiKey) {
+    console.warn('Neither GMAIL_APP_PASSWORD nor RESEND_API_KEY is configured; skipping email delivery.');
+    return jsonResponse({
+      skipped: true,
+      reason: 'Set GMAIL_APP_PASSWORD (or RESEND_API_KEY) in Supabase Edge Function Secrets.',
+    }, 200);
   }
 
   let eventTitle = String(payload?.eventTitle || eventId || 'Eventra Fest Experience');
@@ -154,6 +202,42 @@ Deno.serve(async (request) => {
       eventPrice = eventRow.price || eventPrice;
     }
   }
+
+  const deliverEmail = async ({
+    to,
+    replyTo,
+    subject,
+    html,
+    text,
+  }: {
+    to: string[];
+    replyTo?: string;
+    subject: string;
+    html: string;
+    text: string;
+  }) => {
+    if (gmailAppPassword) {
+      return sendViaGmail({
+        gmailUser,
+        gmailAppPassword,
+        brandName,
+        to,
+        replyTo,
+        subject,
+        html,
+        text,
+      });
+    }
+    return sendViaResend({
+      apiKey: resendApiKey!,
+      from: fromEmail,
+      to,
+      replyTo,
+      subject,
+      html,
+      text,
+    });
+  };
 
   try {
     if (type === 'new_booking') {
@@ -185,9 +269,7 @@ Deno.serve(async (request) => {
         `Guests: ${guests}`,
       ].filter(Boolean).join('\n');
 
-      const result = await sendResendEmail({
-        apiKey: resendApiKey,
-        from: fromEmail,
+      const result = await deliverEmail({
         to: adminRecipients,
         replyTo: guestEmail,
         subject,
@@ -229,9 +311,7 @@ Deno.serve(async (request) => {
       `— ${brandName}`,
     ].filter(Boolean).join('\n');
 
-    const result = await sendResendEmail({
-      apiKey: resendApiKey,
-      from: fromEmail,
+    const result = await deliverEmail({
       to: [guestEmail],
       replyTo: adminRecipients[0],
       subject,
