@@ -516,11 +516,22 @@ export function AdminProvider({ children }) {
     () => setEvents((prev) => prev.filter((event) => event.id !== id))
   );
 
-  const triggerBookingEmail = async (payload) => {
+  const triggerBookingEmail = async (payload, notifyAdminOnFailure = false) => {
     try {
-      await supabase.functions.invoke('send-booking-email', { body: payload });
-    } catch {
-      // Non-blocking: booking DB state already succeeded
+      const { data, error: fnError } = await supabase.functions.invoke('send-booking-email', { body: payload });
+      if (fnError) {
+        if (notifyAdminOnFailure) {
+          setError(`Booking updated, but email failed: ${fnError.message || 'Edge Function not deployed.'}`);
+        }
+        return;
+      }
+      if (data?.skipped && notifyAdminOnFailure) {
+        setError(`Booking updated, but email was skipped: ${data.reason || 'RESEND_API_KEY not set.'}`);
+      }
+    } catch (err) {
+      if (notifyAdminOnFailure) {
+        setError(`Booking updated, but email failed: ${err?.message || 'Unknown error'}`);
+      }
     }
   };
 
@@ -572,7 +583,7 @@ export function AdminProvider({ children }) {
         guestEmail: targetBooking.email,
         guests: targetBooking.guests,
         brandName: settings.brandName,
-      });
+      }, true);
     }
     return ok;
   };
