@@ -516,21 +516,66 @@ export function AdminProvider({ children }) {
     () => setEvents((prev) => prev.filter((event) => event.id !== id))
   );
 
-  const addBooking = (booking) => persist(
-    supabase.from('bookings').insert({
-      event_id: booking.eventId,
-      name: booking.name,
-      email: booking.email,
-      guests: booking.guests,
-      status: 'Pending',
-    }),
-    () => {}
-  );
+  const triggerBookingEmail = async (payload) => {
+    try {
+      await supabase.functions.invoke('send-booking-email', { body: payload });
+    } catch {
+      // Non-blocking: booking DB state already succeeded
+    }
+  };
 
-  const updateBookingStatus = (id, status) => persist(
-    supabase.from('bookings').update({ status }).eq('id', id),
-    () => setBookings((prev) => prev.map((booking) => booking.id === id ? { ...booking, status } : booking))
-  );
+  const addBooking = async (booking) => {
+    const ok = await persist(
+      supabase.from('bookings').insert({
+        event_id: booking.eventId,
+        name: booking.name,
+        email: booking.email,
+        guests: booking.guests,
+        status: 'Pending',
+      }),
+      () => {}
+    );
+    if (ok) {
+      const ev = events.find((e) => e.id === booking.eventId);
+      triggerBookingEmail({
+        type: 'new_booking',
+        eventId: booking.eventId,
+        eventTitle: ev?.title || '',
+        eventLocation: ev?.location || '',
+        eventDates: ev?.dates || '',
+        eventPrice: ev?.price || '',
+        guestName: booking.name,
+        guestEmail: booking.email,
+        guests: booking.guests,
+        brandName: settings.brandName,
+      });
+    }
+    return ok;
+  };
+
+  const updateBookingStatus = async (id, status) => {
+    const targetBooking = bookings.find((b) => b.id === id);
+    const ok = await persist(
+      supabase.from('bookings').update({ status }).eq('id', id),
+      () => setBookings((prev) => prev.map((booking) => booking.id === id ? { ...booking, status } : booking))
+    );
+    if (ok && status === 'Confirmed' && targetBooking && targetBooking.status !== 'Confirmed') {
+      const ev = events.find((e) => e.id === targetBooking.eventId);
+      triggerBookingEmail({
+        type: 'booking_confirmed',
+        eventId: targetBooking.eventId,
+        eventTitle: ev?.title || '',
+        eventLocation: ev?.location || '',
+        eventDates: ev?.dates || '',
+        eventPrice: ev?.price || '',
+        guestName: targetBooking.name,
+        guestEmail: targetBooking.email,
+        guests: targetBooking.guests,
+        brandName: settings.brandName,
+      });
+    }
+    return ok;
+  };
 
   const deleteBooking = (id) => persist(
     supabase.from('bookings').delete().eq('id', id),
