@@ -518,7 +518,14 @@ export function AdminProvider({ children }) {
 
   const triggerBookingEmail = async (payload, notifyAdminOnFailure = false) => {
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('send-booking-email', { body: payload });
+      const { data: { session } } = await supabase.auth.getSession();
+      const headers = session?.access_token
+        ? { Authorization: `Bearer ${session.access_token}` }
+        : undefined;
+      const { data, error: fnError } = await supabase.functions.invoke('send-booking-email', {
+        body: payload,
+        headers,
+      });
       if (fnError) {
         if (notifyAdminOnFailure) {
           setError(`Booking updated, but email failed: ${fnError.message || 'Edge Function not deployed.'}`);

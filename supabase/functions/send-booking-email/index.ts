@@ -171,8 +171,11 @@ Deno.serve(async (request) => {
       .eq('user_id', userData.user.id)
       .maybeSingle();
 
-    if (adminError || !adminRow) {
-      return jsonResponse({ error: 'Forbidden.' }, 403);
+    if (adminError) {
+      return jsonResponse({ error: `Admin check failed: ${adminError.message}` }, 403);
+    }
+    if (!adminRow) {
+      return jsonResponse({ error: `Forbidden: user ${userData.user.id} is not in admin_users.` }, 403);
     }
   }
 
